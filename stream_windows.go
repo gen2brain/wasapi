@@ -31,6 +31,7 @@ type Stream struct {
 	render  *renderClient
 	capture *captureClient
 	clock   *audioClock
+	volume  *simpleVolume
 
 	event     syscall.Handle
 	frames    uint32
@@ -246,6 +247,10 @@ func (s *Stream) init(id string, c Config) error {
 
 	s.clock = (*audioClock)(p)
 
+	if p, err := client.service(&iidISimpleAudioVolume); err == nil {
+		s.volume = (*simpleVolume)(p)
+	}
+
 	if s.freq, err = s.clock.frequency(); err != nil {
 		return err
 	}
@@ -358,6 +363,11 @@ func (s *Stream) releaseAll() {
 		s.clock = nil
 	}
 
+	if s.volume != nil {
+		release(unsafe.Pointer(s.volume))
+		s.volume = nil
+	}
+
 	if s.client != nil {
 		s.client.release()
 		s.client = nil
@@ -404,6 +414,70 @@ func (s *Stream) Position() (uint64, error) {
 	}
 
 	return p * uint64(s.cfg.Rate) / s.freq, nil
+}
+
+func (s *Stream) sessionVolume() (*simpleVolume, error) {
+	if s.closed {
+		return nil, ErrClosed
+	}
+
+	if s.volume == nil {
+		return nil, HRESULT(eNoInterface)
+	}
+
+	return s.volume, nil
+}
+
+// Volume is the volume of the stream's session as a scalar from 0 to 1.
+func (s *Stream) Volume() (float32, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	v, err := s.sessionVolume()
+	if err != nil {
+		return 0, err
+	}
+
+	return v.volume()
+}
+
+// SetVolume sets the volume of the stream's session as a scalar from 0 to 1.
+func (s *Stream) SetVolume(f float32) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	v, err := s.sessionVolume()
+	if err != nil {
+		return err
+	}
+
+	return v.setVolume(f)
+}
+
+// Mute reports whether the stream's session is muted.
+func (s *Stream) Mute() (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	v, err := s.sessionVolume()
+	if err != nil {
+		return false, err
+	}
+
+	return v.mute()
+}
+
+// SetMute mutes or unmutes the stream's session.
+func (s *Stream) SetMute(m bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	v, err := s.sessionVolume()
+	if err != nil {
+		return err
+	}
+
+	return v.setMute(m)
 }
 
 // Discontinuities is the number of capture packets the engine flagged as following a gap.
