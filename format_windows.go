@@ -10,7 +10,7 @@ import (
 // Format is a sample format.
 type Format int
 
-// Sample formats. S24 is packed in three bytes, S24In32 is 24 valid bits in a 32-bit container.
+// Sample formats; S24 is packed, S24In32 holds 24 bits in 32.
 const (
 	FormatUnknown Format = iota
 	S16
@@ -20,6 +20,7 @@ const (
 	F32
 )
 
+// String returns the format name.
 func (f Format) String() string {
 	switch f {
 	case S16:
@@ -62,11 +63,17 @@ func (f Format) validBits() int {
 
 // Config is a stream format and buffering request.
 type Config struct {
-	Rate       int
-	Channels   int
-	Format     Format
-	Buffer     time.Duration
-	Exclusive  bool
+	// Rate is the sample rate in Hz.
+	Rate int
+	// Channels is the number of interleaved channels.
+	Channels int
+	// Format is the sample format.
+	Format Format
+	// Buffer is the buffer duration, the period in exclusive and low-latency mode.
+	Buffer time.Duration
+	// Exclusive opens the device in exclusive mode.
+	Exclusive bool
+	// LowLatency uses the smallest engine period; it needs the mix format.
 	LowLatency bool
 }
 

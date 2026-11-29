@@ -65,7 +65,8 @@ func main() {
 
 	sessions, err := m.Sessions()
 	if err != nil {
-		return
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 
 	for _, s := range sessions {

@@ -188,6 +188,7 @@ const (
 	Capture
 )
 
+// String returns the direction name.
 func (f Flow) String() string {
 	switch f {
 	case Render:
@@ -221,6 +222,7 @@ const (
 	StateAll        DeviceState = 0xF
 )
 
+// String returns the state name.
 func (s DeviceState) String() string {
 	switch s {
 	case StateActive:
@@ -259,6 +261,7 @@ var formFactorNames = [...]string{
 	"digital passthrough", "S/PDIF", "digital display", "unknown",
 }
 
+// String returns the form factor name.
 func (f FormFactor) String() string {
 	if int(f) < len(formFactorNames) {
 		return formFactorNames[f]

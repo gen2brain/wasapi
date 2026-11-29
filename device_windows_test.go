@@ -15,7 +15,7 @@ func TestDevices(t *testing.T) {
 	}
 
 	var want []string
-	for _, l := range strings.Split(string(out), "\n") {
+	for l := range strings.SplitSeq(string(out), "\n") {
 		if l = strings.TrimSpace(l); l != "" {
 			want = append(want, l)
 		}

@@ -96,19 +96,8 @@ func (c *audioClient) mixFormat() (Config, error) {
 	return parseWaveFormat(p), nil
 }
 
-func (c *audioClient) isFormatSupported(mode uint32, w *waveFormatExtensible) (bool, error) {
-	var closest unsafe.Pointer
-
-	out := uintptr(0)
-	if mode == shareModeShared {
-		out = uintptr(unsafe.Pointer(&closest))
-	}
-
-	r, _, _ := syscall.SyscallN(c.vtbl.IsFormatSupported, uintptr(unsafe.Pointer(c)), uintptr(mode), uintptr(unsafe.Pointer(w)), out)
-
-	if closest != nil {
-		coTaskMemFree(closest)
-	}
+func (c *audioClient) isExclusiveFormatSupported(w *waveFormatExtensible) (bool, error) {
+	r, _, _ := syscall.SyscallN(c.vtbl.IsFormatSupported, uintptr(unsafe.Pointer(c)), shareModeExclusive, uintptr(unsafe.Pointer(w)), 0)
 
 	switch hresult(uint32(r)) {
 	case sOK:

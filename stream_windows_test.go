@@ -491,3 +491,48 @@ func TestPositionWhileWriting(t *testing.T) {
 		t.Errorf("position advanced %d times in 10 polls", advances)
 	}
 }
+
+func TestStopDiscards(t *testing.T) {
+	needDevice(t, Render)
+
+	s, err := OpenPlayback("", Config{Rate: 48000, Channels: 2, Format: F32})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if _, err := s.Write(tone(s.Config(), 440, 10*time.Millisecond, 0.05)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.Stop(); err != nil {
+		t.Fatal(err)
+	}
+
+	if pad, err := s.client.currentPadding(); err != nil || pad != 0 {
+		t.Errorf("padding %d after Stop of an unstarted stream, %v", pad, err)
+	}
+
+	c := Config{Rate: 48000, Channels: 2, Format: S16, Exclusive: true}
+	if ok, _ := IsSupported("", Render, c); !ok {
+		return
+	}
+
+	x, err := OpenPlayback("", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer x.Close()
+
+	if _, err := x.Write(tone(c, 440, time.Millisecond, 0.05)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := x.Stop(); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(x.xbuf) != 0 {
+		t.Errorf("%d bytes kept after Stop in exclusive mode", len(x.xbuf))
+	}
+}

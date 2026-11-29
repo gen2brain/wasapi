@@ -13,9 +13,6 @@ const defaultBuffer = 50 * time.Millisecond
 
 var (
 	procSetEvent = kernel32.NewProc("SetEvent")
-
-	errPartialFrame = errors.New("wasapi: partial frame")
-	errWrongFlow    = errors.New("wasapi: wrong stream direction")
 )
 
 // Stream is an open playback or capture stream.
@@ -45,22 +42,22 @@ type Stream struct {
 	xbuf      []byte
 }
 
-// OpenPlayback opens a render stream on the device with the given ID, or on the default device when id is empty.
+// OpenPlayback opens a render stream, on the default device when id is empty.
 func OpenPlayback(id string, c Config) (*Stream, error) {
 	return open(id, c, Render, false)
 }
 
-// OpenCapture opens a capture stream on the device with the given ID, or on the default device when id is empty.
+// OpenCapture opens a capture stream, on the default device when id is empty.
 func OpenCapture(id string, c Config) (*Stream, error) {
 	return open(id, c, Capture, false)
 }
 
-// OpenLoopback opens a capture stream of what a render device plays, the default one when id is empty.
+// OpenLoopback captures what a render device plays; Read waits while nothing plays.
 func OpenLoopback(id string, c Config) (*Stream, error) {
 	return open(id, c, Render, true)
 }
 
-// IsSupported reports whether a device, the default one of flow when id is empty, plays or captures c in exclusive mode.
+// IsSupported reports whether a device supports c in exclusive mode.
 func IsSupported(id string, flow Flow, c Config) (bool, error) {
 	w, err := c.waveFormat()
 	if err != nil {
@@ -76,7 +73,7 @@ func IsSupported(id string, flow Flow, c Config) (bool, error) {
 		}
 		defer client.release()
 
-		ok, err = client.isFormatSupported(shareModeExclusive, w)
+		ok, err = client.isExclusiveFormatSupported(w)
 
 		return err
 	})
@@ -84,7 +81,7 @@ func IsSupported(id string, flow Flow, c Config) (bool, error) {
 	return ok, err
 }
 
-// MixFormat returns the shared-mode engine format of a device, the default one of flow when id is empty.
+// MixFormat returns the shared-mode engine format of a device.
 func MixFormat(id string, flow Flow) (Config, error) {
 	var c Config
 
@@ -193,7 +190,7 @@ func (s *Stream) init(id string, c Config) error {
 			return err
 		}
 	case c.LowLatency:
-		if err := s.initLowLatency(&c, mix, flags); err != nil {
+		if err := s.initLowLatency(&c, mix, w, flags); err != nil {
 			return err
 		}
 	default:
@@ -212,6 +209,10 @@ func (s *Stream) init(id string, c Config) error {
 
 	if s.frames, err = client.bufferSize(); err != nil {
 		return err
+	}
+
+	if !c.Exclusive && !c.LowLatency {
+		c.Buffer = time.Duration(s.frames) * time.Second / time.Duration(c.Rate)
 	}
 
 	h, _, e := procCreateEventW.Call(0, 0, 0, 0)
@@ -275,18 +276,21 @@ func (s *Stream) initExclusive(id string, c *Config, w *waveFormatExtensible, fl
 
 	hns = max(hns, minimum)
 
-	for range 8 {
+	for try := 0; ; try++ {
 		err := s.client.initialize(shareModeExclusive, flags, hns, hns, w)
-
-		switch {
-		case err == nil:
+		if err == nil {
 			c.Buffer = time.Duration(hns) * 100
 
 			return nil
+		}
+
+		switch {
+		case try == 7:
+			return err
 		case errors.Is(err, HRESULT(audclntEBufferSizeNotAligned)):
-			frames, err := s.client.bufferSize()
-			if err != nil {
-				return err
+			frames, ferr := s.client.bufferSize()
+			if ferr != nil {
+				return ferr
 			}
 
 			hns = int64(1e7*float64(frames)/float64(c.Rate) + .5)
@@ -303,11 +307,9 @@ func (s *Stream) initExclusive(id string, c *Config, w *waveFormatExtensible, fl
 			return err
 		}
 	}
-
-	return HRESULT(audclntEBufferSizeNotAligned)
 }
 
-func (s *Stream) initLowLatency(c *Config, mix Config, flags uint32) error {
+func (s *Stream) initLowLatency(c *Config, mix Config, w *waveFormatExtensible, flags uint32) error {
 	want := mix
 	want.Exclusive, want.LowLatency, want.Buffer = c.Exclusive, c.LowLatency, c.Buffer
 
@@ -322,11 +324,6 @@ func (s *Stream) initLowLatency(c *Config, mix Config, flags uint32) error {
 
 	c3 := (*audioClient)(p)
 	defer c3.release()
-
-	w, err := c.waveFormat()
-	if err != nil {
-		return err
-	}
 
 	_, fund, minimum, maximum, err := c3.sharedModeEnginePeriod(w)
 	if err != nil {
@@ -365,7 +362,7 @@ func (s *Stream) releaseAll() {
 	}
 
 	if s.volume != nil {
-		release(unsafe.Pointer(s.volume))
+		s.volume.release()
 		s.volume = nil
 	}
 
@@ -400,7 +397,7 @@ func (s *Stream) Latency() (time.Duration, error) {
 	return time.Duration(t) * 100, err
 }
 
-// Position is the number of frames the device has played or captured since the stream started.
+// Position is the number of frames played or captured since the start.
 func (s *Stream) Position() (uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -525,45 +522,49 @@ func (s *Stream) stop() error {
 		return ErrClosed
 	}
 
-	if !s.started {
-		return nil
-	}
-
-	s.started = false
 	s.pend = s.pend[:0]
 	s.xbuf = s.xbuf[:0]
 
-	if err := s.client.stop(); err != nil {
-		return err
-	}
-
-	for range 10 {
-		err := s.client.reset()
-		if !errors.Is(err, HRESULT(audclntEBufferOperationPending)) {
+	if s.started {
+		if err := s.client.stop(); err != nil {
 			return err
 		}
 
-		time.Sleep(10 * time.Millisecond)
+		s.started = false
 	}
 
-	return nil
+	return s.client.reset()
 }
 
-func (s *Stream) wait() error {
+func (s *Stream) wait() (bool, error) {
 	ms := uint32(2*s.cfg.Buffer/time.Millisecond) + 100
 
-	if _, err := syscall.WaitForSingleObject(s.event, ms); err != nil {
-		return err
+	ev, err := syscall.WaitForSingleObject(s.event, ms)
+	if err != nil {
+		return false, err
 	}
 
 	if s.closing.Load() {
-		return ErrClosed
+		return false, ErrClosed
 	}
 
-	return nil
+	return ev == syscall.WAIT_OBJECT_0, nil
 }
 
-// Write plays interleaved frames, blocking until all of p is queued; the stream starts once the buffer is full.
+func (s *Stream) waitPeriod() error {
+	for {
+		ok, err := s.wait()
+		if err != nil || ok {
+			return err
+		}
+
+		if _, err := s.client.currentPadding(); err != nil {
+			return err
+		}
+	}
+}
+
+// Write queues interleaved frames, starting the stream once the buffer is full.
 func (s *Stream) Write(p []byte) (int, error) {
 	s.io.Lock()
 	defer s.io.Unlock()
@@ -573,7 +574,7 @@ func (s *Stream) Write(p []byte) (int, error) {
 	}
 
 	if s.render == nil {
-		return 0, errWrongFlow
+		return 0, ErrWrongDirection
 	}
 
 	if s.cfg.Exclusive {
@@ -596,7 +597,7 @@ func (s *Stream) Write(p []byte) (int, error) {
 				return done * fs, err
 			}
 
-			if err := s.wait(); err != nil {
+			if _, err := s.wait(); err != nil {
 				return done * fs, err
 			}
 
@@ -620,7 +621,7 @@ func (s *Stream) Write(p []byte) (int, error) {
 	}
 
 	if len(p)%fs != 0 {
-		return done * fs, errPartialFrame
+		return done * fs, ErrPartialFrame
 	}
 
 	return done * fs, nil
@@ -639,13 +640,16 @@ func (s *Stream) writeExclusive(p []byte) (int, error) {
 
 		if len(s.xbuf) == size {
 			if err := s.pushExclusive(); err != nil {
-				return done - len(s.xbuf), err
+				own := min(len(s.xbuf), done)
+				s.xbuf = s.xbuf[:len(s.xbuf)-own]
+
+				return done - own, err
 			}
 		}
 	}
 
 	if len(p)%fs != 0 {
-		return done, errPartialFrame
+		return done, ErrPartialFrame
 	}
 
 	return done, nil
@@ -653,7 +657,7 @@ func (s *Stream) writeExclusive(p []byte) (int, error) {
 
 func (s *Stream) pushExclusive() error {
 	if s.started {
-		if err := s.wait(); err != nil {
+		if err := s.waitPeriod(); err != nil {
 			return err
 		}
 	}
@@ -674,7 +678,7 @@ func (s *Stream) pushExclusive() error {
 	return s.start()
 }
 
-// Drain starts the stream if needed, waits until everything written has played, and stops it.
+// Drain waits until everything written has played and stops the stream.
 func (s *Stream) Drain() error {
 	s.io.Lock()
 	defer s.io.Unlock()
@@ -684,7 +688,7 @@ func (s *Stream) Drain() error {
 	}
 
 	if s.render == nil {
-		return errWrongFlow
+		return ErrWrongDirection
 	}
 
 	if s.cfg.Exclusive {
@@ -698,7 +702,7 @@ func (s *Stream) Drain() error {
 
 		if s.started {
 			for range 2 {
-				if err := s.wait(); err != nil {
+				if err := s.waitPeriod(); err != nil {
 					return err
 				}
 			}
@@ -721,7 +725,7 @@ func (s *Stream) Drain() error {
 			break
 		}
 
-		if err := s.wait(); err != nil {
+		if _, err := s.wait(); err != nil {
 			return err
 		}
 	}
@@ -729,7 +733,7 @@ func (s *Stream) Drain() error {
 	return s.stop()
 }
 
-// Read captures interleaved frames, blocking until p is full; the stream starts on the first Read.
+// Read captures interleaved frames until p is full, starting the stream.
 func (s *Stream) Read(p []byte) (int, error) {
 	s.io.Lock()
 	defer s.io.Unlock()
@@ -739,7 +743,7 @@ func (s *Stream) Read(p []byte) (int, error) {
 	}
 
 	if s.capture == nil {
-		return 0, errWrongFlow
+		return 0, ErrWrongDirection
 	}
 
 	if err := s.start(); err != nil {
@@ -758,7 +762,7 @@ func (s *Stream) Read(p []byte) (int, error) {
 		}
 
 		if empty {
-			if err := s.wait(); err != nil {
+			if _, err := s.wait(); err != nil {
 				return got, err
 			}
 
@@ -794,7 +798,7 @@ func (s *Stream) Read(p []byte) (int, error) {
 	}
 
 	if len(p)%fs != 0 {
-		return got, errPartialFrame
+		return got, ErrPartialFrame
 	}
 
 	return got, nil

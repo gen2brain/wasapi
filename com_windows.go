@@ -143,7 +143,6 @@ const (
 
 	vtLPWSTR = 31
 	vtUI4    = 19
-	vtBlob   = 65
 )
 
 type propertyKey struct {
@@ -216,7 +215,7 @@ func (t *comThread) start() error {
 		go func() {
 			runtime.LockOSThread()
 
-			if _, err := comInit(); err != nil {
+			if err := comInit(); err != nil {
 				t.err = err
 				close(t.ready)
 
@@ -247,20 +246,13 @@ func (t *comThread) do(f func() error) error {
 	return <-done
 }
 
-func comInit() (bool, error) {
+func comInit() error {
 	r, err := procCoInitializeEx.call(0, coinitMultithreaded)
 	if err != nil {
-		return false, err
+		return err
 	}
 
-	switch hresult(r) {
-	case sOK, sFalse:
-		return true, nil
-	case rpcEChangedMode:
-		return false, nil
-	}
-
-	return false, hresult(r)
+	return check(r)
 }
 
 type iUnknownVtbl struct {

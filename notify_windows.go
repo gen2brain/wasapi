@@ -117,6 +117,7 @@ const (
 	DefaultDeviceChanged
 )
 
+// String returns the kind name.
 func (k DeviceEventKind) String() string {
 	switch k {
 	case DeviceAdded:
@@ -134,11 +135,16 @@ func (k DeviceEventKind) String() string {
 
 // DeviceEvent is a change of the system's audio endpoints.
 type DeviceEvent struct {
-	Kind  DeviceEventKind
-	ID    string
+	// Kind is what changed.
+	Kind DeviceEventKind
+	// ID is the endpoint ID, empty when a default device went away.
+	ID string
+	// State is the new state, for DeviceStateChanged.
 	State DeviceState
-	Flow  Flow
-	Role  Role
+	// Flow is the direction, for DefaultDeviceChanged.
+	Flow Flow
+	// Role is the role, for DefaultDeviceChanged.
+	Role Role
 }
 
 type eventSink[T any] struct {
@@ -224,7 +230,7 @@ type DeviceWatcher struct {
 	once sync.Once
 }
 
-// WatchDevices starts delivering endpoint additions, removals, state and default device changes.
+// WatchDevices reports endpoint changes; events are dropped while C is full.
 func WatchDevices() (*DeviceWatcher, error) {
 	initVtbls()
 
@@ -313,7 +319,7 @@ func onNotify(this *comObject, d *volumeNotificationData) uintptr {
 	return uintptr(sOK)
 }
 
-// Watch starts delivering volume and mute changes of the endpoint; the channel closes with the mixer.
+// Watch reports volume and mute changes; events are dropped while the channel is full.
 func (m *Mixer) Watch() (<-chan VolumeEvent, error) {
 	initVtbls()
 

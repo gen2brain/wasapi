@@ -109,6 +109,8 @@ type simpleVolumeVtbl struct {
 
 type simpleVolume struct{ vtbl *simpleVolumeVtbl }
 
+func (v *simpleVolume) release() { release(unsafe.Pointer(v)) }
+
 func (v *simpleVolume) volume() (float32, error) {
 	var f float32
 
@@ -385,14 +387,12 @@ func (m *Mixer) SetMute(mute bool) error {
 	})
 }
 
-// Peak is the peak sample value of the endpoint over the last metering period, from 0 to 1.
+// Peak is the endpoint peak level over the last metering period, 0 to 1.
 func (m *Mixer) Peak() (float32, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if m.closed {
-		return 0, ErrClosed
+	if _, err := m.lock(); err != nil {
+		return 0, err
 	}
+	defer m.mu.Unlock()
 
 	var f float32
 
@@ -403,12 +403,10 @@ func (m *Mixer) Peak() (float32, error) {
 
 // ChannelPeaks are the peak values per channel over the last metering period.
 func (m *Mixer) ChannelPeaks() ([]float32, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if m.closed {
-		return nil, ErrClosed
+	if _, err := m.lock(); err != nil {
+		return nil, err
 	}
+	defer m.mu.Unlock()
 
 	var n uint32
 
@@ -434,6 +432,7 @@ const (
 	SessionExpired
 )
 
+// String returns the state name.
 func (s SessionState) String() string {
 	switch s {
 	case SessionInactive:
@@ -447,7 +446,7 @@ func (s SessionState) String() string {
 	return "unknown"
 }
 
-// Session is an application's audio session on an endpoint, as listed by the Windows volume mixer.
+// Session is an application's audio session, as in the Windows volume mixer.
 type Session struct {
 	Name      string
 	ProcessID uint32
@@ -519,7 +518,7 @@ func (s *Session) Close() error {
 	s.vol = nil
 
 	return com.do(func() error {
-		release(unsafe.Pointer(v))
+		v.release()
 
 		return nil
 	})

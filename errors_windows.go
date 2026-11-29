@@ -95,6 +95,7 @@ var hresultNames = map[hresult]string{
 // HRESULT is a COM error code returned by Windows.
 type HRESULT uint32
 
+// Error returns the name of the code.
 func (h HRESULT) Error() string {
 	return "wasapi: " + h.name()
 }
@@ -116,10 +117,6 @@ func (w wrapped) Error() string { return w.sentinel.Error() + " (" + w.code.name
 
 func (w wrapped) Unwrap() []error { return []error{w.sentinel, w.code} }
 
-func (h hresult) Error() string {
-	return HRESULT(h).Error()
-}
-
 // Errors returned for common conditions.
 var (
 	ErrDeviceInvalidated   = errors.New("wasapi: device invalidated")
@@ -127,7 +124,9 @@ var (
 	ErrUnsupportedFormat   = errors.New("wasapi: unsupported format")
 	ErrExclusiveNotAllowed = errors.New("wasapi: exclusive mode not allowed")
 	ErrNotFound            = errors.New("wasapi: device not found")
-	ErrClosed              = errors.New("wasapi: stream closed")
+	ErrClosed              = errors.New("wasapi: closed")
+	ErrPartialFrame        = errors.New("wasapi: partial frame")
+	ErrWrongDirection      = errors.New("wasapi: wrong stream direction")
 )
 
 func check(r uintptr) error {
