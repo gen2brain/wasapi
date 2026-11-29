@@ -20,8 +20,10 @@ var (
 
 // Stream is an open playback or capture stream.
 type Stream struct {
+	io      sync.Mutex
 	mu      sync.Mutex
 	closing atomic.Bool
+	discont atomic.Int64
 
 	cfg      Config
 	flow     Flow
@@ -39,7 +41,6 @@ type Stream struct {
 	freq      uint64
 	started   bool
 	closed    bool
-	discont   int
 	pend      []byte
 	xbuf      []byte
 }
@@ -482,16 +483,13 @@ func (s *Stream) SetMute(m bool) error {
 
 // Discontinuities is the number of capture packets the engine flagged as following a gap.
 func (s *Stream) Discontinuities() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	return s.discont
+	return int(s.discont.Load())
 }
 
 // Start starts the stream.
 func (s *Stream) Start() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.io.Lock()
+	defer s.io.Unlock()
 
 	return s.start()
 }
@@ -516,8 +514,8 @@ func (s *Stream) start() error {
 
 // Stop stops the stream and discards buffered audio.
 func (s *Stream) Stop() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.io.Lock()
+	defer s.io.Unlock()
 
 	return s.stop()
 }
@@ -567,8 +565,8 @@ func (s *Stream) wait() error {
 
 // Write plays interleaved frames, blocking until all of p is queued; the stream starts once the buffer is full.
 func (s *Stream) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.io.Lock()
+	defer s.io.Unlock()
 
 	if s.closed || s.closing.Load() {
 		return 0, ErrClosed
@@ -678,8 +676,8 @@ func (s *Stream) pushExclusive() error {
 
 // Drain starts the stream if needed, waits until everything written has played, and stops it.
 func (s *Stream) Drain() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.io.Lock()
+	defer s.io.Unlock()
 
 	if s.closed {
 		return ErrClosed
@@ -733,8 +731,8 @@ func (s *Stream) Drain() error {
 
 // Read captures interleaved frames, blocking until p is full; the stream starts on the first Read.
 func (s *Stream) Read(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.io.Lock()
+	defer s.io.Unlock()
 
 	if s.closed || s.closing.Load() {
 		return 0, ErrClosed
@@ -768,7 +766,7 @@ func (s *Stream) Read(p []byte) (int, error) {
 		}
 
 		if flags&bufferFlagsDataDiscontinuity != 0 {
-			s.discont++
+			s.discont.Add(1)
 		}
 
 		size := int(n) * fs
@@ -811,6 +809,9 @@ func (s *Stream) Close() error {
 	if s.event != 0 {
 		_, _, _ = procSetEvent.Call(uintptr(s.event))
 	}
+
+	s.io.Lock()
+	defer s.io.Unlock()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

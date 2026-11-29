@@ -442,3 +442,52 @@ func TestLowLatency(t *testing.T) {
 
 	sineFit(t, f32Mono(buf, lc.Channels), 1000, float64(lc.Rate), 0.25)
 }
+
+func TestPositionWhileWriting(t *testing.T) {
+	needDevice(t, Render)
+
+	s, err := OpenPlayback("", Config{Rate: 48000, Channels: 2, Format: F32})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Write(tone(s.Config(), 440, time.Second, 0.05))
+		done <- err
+	}()
+
+	var last uint64
+
+	advances := 0
+
+	for range 10 {
+		time.Sleep(50 * time.Millisecond)
+
+		start := time.Now()
+
+		p, err := s.Position()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if d := time.Since(start); d > 20*time.Millisecond {
+			t.Errorf("Position blocked %v while Write runs", d)
+		}
+
+		if p > last {
+			advances++
+		}
+
+		last = p
+	}
+
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	if advances < 8 {
+		t.Errorf("position advanced %d times in 10 polls", advances)
+	}
+}

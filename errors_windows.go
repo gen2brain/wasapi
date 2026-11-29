@@ -96,12 +96,25 @@ var hresultNames = map[hresult]string{
 type HRESULT uint32
 
 func (h HRESULT) Error() string {
+	return "wasapi: " + h.name()
+}
+
+func (h HRESULT) name() string {
 	if n, ok := hresultNames[hresult(h)]; ok {
-		return "wasapi: " + n
+		return n
 	}
 
-	return fmt.Sprintf("wasapi: HRESULT 0x%08X", uint32(h))
+	return fmt.Sprintf("HRESULT 0x%08X", uint32(h))
 }
+
+type wrapped struct {
+	sentinel error
+	code     HRESULT
+}
+
+func (w wrapped) Error() string { return w.sentinel.Error() + " (" + w.code.name() + ")" }
+
+func (w wrapped) Unwrap() []error { return []error{w.sentinel, w.code} }
 
 func (h hresult) Error() string {
 	return HRESULT(h).Error()
@@ -140,5 +153,5 @@ func check(r uintptr) error {
 		return HRESULT(h)
 	}
 
-	return fmt.Errorf("%w (%w)", sentinel, HRESULT(h))
+	return wrapped{sentinel, HRESULT(h)}
 }
