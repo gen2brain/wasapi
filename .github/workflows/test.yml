@@ -1,0 +1,34 @@
+on: [push, pull_request]
+name: Test
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: [1.24.x, stable]
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: 0
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    - name: Install Go
+      uses: actions/setup-go@v5
+      with:
+        go-version: ${{ matrix.go-version }}
+        cache: false
+    - name: Gofmt
+      shell: bash
+      run: test -z "$(gofmt -l .)"
+    - name: Vet
+      run: go vet ./...
+    - name: Test
+      run: go test -v ./...
+    - name: Test 386
+      shell: bash
+      run: GOARCH=386 go test ./...
+    - name: Vet arm64 and Linux
+      shell: bash
+      run: |
+        GOARCH=arm64 go vet ./...
+        GOOS=linux go vet ./...
